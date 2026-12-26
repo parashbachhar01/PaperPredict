@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PaperPredict — local exam practice</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c111b;
+      --panel: #121b29;
+      --panel-soft: #172335;
+      --line: #27364a;
+      --text: #edf3fa;
+      --muted: #9cacc1;
+      --accent: #73e0c0;
+      --blue: #95b9ff;
+      --danger: #ff9a9a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(ellipse at 82% 0%, #1d3440 0, transparent 34rem),
+        var(--bg);
+      color: var(--text);
+      font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+    }
+    .shell { max-width: 1120px; margin: 0 auto; padding: 38px 24px 64px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 38px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+    .brand-mark {
+      display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px;
+      color: #0b1718; background: var(--accent); font-weight: 900;
+    }
+    .local-tag { color: var(--accent); border: 1px solid #356557; border-radius: 999px; padding: 6px 11px; font-size: 12px; }
+    .hero { max-width: 720px; margin-bottom: 30px; }
+    .eyebrow { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+    h1 { margin: 8px 0 11px; font-size: clamp(32px, 5vw, 48px); line-height: 1.08; letter-spacing: -.045em; }
+    .hero p, .subtle { color: var(--muted); }
+    .layout { display: grid; grid-template-columns: minmax(270px, .8fr) minmax(0, 1.2fr); gap: 18px; align-items: start; }
+    .panel { background: color-mix(in srgb, var(--panel) 94%, transparent); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+    h2 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+    .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .step { display: inline-grid; place-items: center; width: 25px; height: 25px; margin-right: 7px; border-radius: 8px; background: #203a3a; color: var(--accent); font-size: 12px; }
+    label { display: block; margin: 15px 0 6px; color: #cbd6e4; font-size: 13px; font-weight: 600; }
+    input, select {
+      width: 100%; min-height: 43px; padding: 10px 12px; border-radius: 9px;
+      color: var(--text); background: #0d1521; border: 1px solid var(--line); font: inherit;
+    }
+    input[type=file] { padding: 8px; color: var(--muted); }
+    input[type=file]::file-selector-button {
+      margin-right: 10px; padding: 6px 10px; border: 0; border-radius: 6px;
+      color: var(--text); background: var(--panel-soft); cursor: pointer;
+    }
+    input:focus, select:focus { outline: 2px solid #4d927f; outline-offset: 1px; }
+    .row { display: grid; grid-template-columns: 1fr 115px; gap: 12px; }
+    button {
+      min-height: 42px; padding: 10px 14px; border: 0; border-radius: 9px;
+      color: #0c1817; background: var(--accent); font: inherit; font-weight: 700; cursor: pointer;
+    }
+    button.secondary { color: var(--text); background: var(--panel-soft); border: 1px solid var(--line); }
+    button.danger { color: #ffdede; background: #482b35; border: 1px solid #70414c; }
+    button:disabled { opacity: .58; cursor: wait; }
+    .full-button { width: 100%; margin-top: 12px; }
+    .hint { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+    .status { min-height: 24px; margin-top: 12px; font-size: 13px; color: var(--accent); }
+    .status.error { color: var(--danger); }
+    .privacy-note { margin: 18px 0 0; padding: 12px; border-radius: 10px; background: #0d1521; color: var(--muted); font-size: 12px; }
+    .library { margin-top: 18px; }
+    .paper-list { display: grid; gap: 9px; }
+    .paper {
+      display: flex; justify-content: space-between; gap: 12px; padding: 11px 12px;
+      border: 1px solid var(--line); border-radius: 10px; background: #0e1724;
+    }
+    .paper > div { min-width: 0; flex: 1; }
+    .paper-actions { display: flex; gap: 7px; }
+    .paper button { min-height: 34px; padding: 6px 10px; white-space: nowrap; }
+    .paper-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+    .paper-meta { color: var(--muted); font-size: 11px; }
+    .empty { color: var(--muted); font-size: 13px; }
+    .preview-dialog {
+      width: min(1100px, 96vw); height: min(90vh, 900px); padding: 16px;
+      color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    }
+    .preview-dialog::backdrop { background: rgb(0 0 0 / 72%); }
+    .preview-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; height: 42px; }
+    .preview-heading h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preview-frame { width: 100%; height: calc(100% - 50px); margin-top: 8px; border: 0; background: white; }
+    .results { display: grid; gap: 12px; margin-top: 19px; }
+    .result {
+      padding: 16px; border: 1px solid var(--line); border-radius: 12px;
+      background: linear-gradient(110deg, #172438, #121b29);
+    }
+    .question { margin: 0; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .support-list { display: grid; gap: 12px; margin: 0; padding-left: 20px; }
+    .support-year { color: var(--muted); font-size: 12px; }
+    @media (max-width: 760px) {
+      .shell { padding: 26px 15px 42px; }
+      .layout { grid-template-columns: 1fr; }
+      header { margin-bottom: 30px; }
+      .panel { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand"><span class="brand-mark">P</span><span>PaperPredict</span></div>
+      <span class="local-tag">Runs on this computer</span>
+    </header>
+
+    <section class="hero">
+      <div class="eyebrow">Study smarter from your archive</div>
+      <h1>Find the questions worth revising.</h1>
+      <p>Use local AI to compare questions across sets and find recurring questions, even when they are written differently or in different languages.</p>
+    </section>
+
+    <div class="layout">
+      <section>
+        <div class="panel">
+          <div class="panel-heading"><h2><span class="step">1</span>Add a past paper</h2></div>
+          <form id="upload-form">
+            <label for="subject-input">Subject</label>
+            <input id="subject-input" name="subject" maxlength="100" placeholder="e.g. Biology" required>
+            <div class="row">
+              <div>
+                <label for="year-input">Paper year (optional)</label>
+                <input id="year-input" name="year" type="number" min="1800" max="2200" placeholder="e.g. 2024">
+              </div>
+              <div></div>
+            </div>
+            <label for="paper-input">Question paper</label>
+            <input id="paper-input" name="paper" type="file" accept=".pdf,.docx,.txt" required>
+            <p class="hint">Upload one searchable file, including a combined file with several years. Leave year blank for combined files. Up to 16 MB.</p>
+            <button class="full-button" id="upload-button" type="submit">Add question file</button>
+            <div class="status" id="upload-status" role="status" aria-live="polite"></div>
+          </form>
+          <p class="privacy-note">Your papers and OCR text stay on this computer. Analysis uses your local Ollama service; scanned PDF pages are also read locally.</p>
+        </div>
+
+        <div class="panel library">
+          <div class="panel-heading">
+            <h2>Past papers</h2>
+            <button class="secondary" id="refresh-button" type="button">Refresh</button>
+          </div>
+          <div class="paper-list" id="paper-list"><div class="empty">Loading your library…</div></div>
+          <div class="status" id="library-status" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading"><h2><span class="step">2</span>Most repeated questions</h2></div>
+        <label for="subject-select">Subject to analyze</label>
+        <select id="subject-select" disabled><option value="">Add a past paper first</option></select>
+        <button class="full-button" id="predict-button" type="button" disabled>Analyze all sets</button>
+        <p class="hint">Local AI analyzes all extracted questions and groups recurring questions by meaning, including different wording or languages.</p>
+        <div class="status" id="predict-status" role="status" aria-live="polite"></div>
+        <div class="results" id="results"></div>
+      </section>
+    </div>
+    <dialog class="preview-dialog" id="preview-dialog" aria-labelledby="preview-title">
+      <div class="preview-heading">
+        <h2 id="preview-title">Paper preview</h2>
+        <button class="secondary" id="preview-close" type="button">Close</button>
+      </div>
+      <iframe class="preview-frame" id="preview-frame" title="Uploaded paper PDF preview"></iframe>
+    </dialog>
+  </main>
+
+  <script>
+    const uploadForm = document.querySelector("#upload-form");
+    const uploadButton = document.querySelector("#upload-button");
+    const uploadStatus = document.querySelector("#upload-status");
+    const predictButton = document.querySelector("#predict-button");
+    const predictStatus = document.querySelector("#predict-status");
+    const subjectSelect = document.querySelector("#subject-select");
+    const paperList = document.querySelector("#paper-list");
+    const libraryStatus = document.querySelector("#library-status");
+    const results = document.querySelector("#results");
+    const previewDialog = document.querySelector("#preview-dialog");
+    const previewTitle = document.querySelector("#preview-title");
+    const previewFrame = document.querySelector("#preview-frame");
+
+    function showPaperPreview(paper) {
+      previewTitle.textContent = paper.filename;
+      previewFrame.src = `/api/papers/${paper.id}/preview`;
+      previewDialog.showModal();
+    }
+
+    function showStatus(element, message, isError = false) {
+      element.textContent = message;
+      element.classList.toggle("error", isError);
+    }
+
+    async function readResponse(response) {
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error("The server returned an unreadable response.");
+      }
+      if (!response.ok) throw new Error(payload.error || "The request could not be completed.");
+      return payload;
+    }
+
+    function element(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    async function loadPapers() {
+      const response = await fetch("/api/papers");
+      const data = await readResponse(response);
+      paperList.replaceChildren();
+      if (data.papers.length === 0) {
+        paperList.append(element("div", "empty", "No papers yet. Add one or more years to get started."));
+      } else {
+        for (const paper of data.papers) {
+          const item = element("div", "paper");
+          const details = element("div");
+          details.append(
+            element("div", "paper-name", paper.filename),
+            element("div", "paper-meta", `${paper.subject} · ${paper.year || "Year not set"} · ${paper.question_count} questions`)
+          );
+          const viewButton = element("button", "secondary", "View PDF");
+          viewButton.type = "button";
+          viewButton.addEventListener("click", () => showPaperPreview(paper));
+          const deleteButton = element("button", "danger", "Delete");
+          deleteButton.type = "button";
+          deleteButton.setAttribute("aria-label", `Delete ${paper.filename}`);
+          deleteButton.addEventListener("click", async () => {
+            const confirmed = window.confirm(
+              `Delete "${paper.filename}"? Its saved questions and PDF preview will also be removed. This cannot be undone.`
+            );
+            if (!confirmed) return;
+
+            deleteButton.disabled = true;
+            try {
+              const response = await fetch(`/api/papers/${paper.id}`, { method: "DELETE" });
+              const data = await readResponse(response);
+              showStatus(libraryStatus, data.message);
+              await loadPapers();
+            } catch (error) {
+              showStatus(libraryStatus, error.message, true);
+            } finally {
+              deleteButton.disabled = false;
+            }
+          });
+          const actions = element("div", "paper-actions");
+          actions.append(viewButton, deleteButton);
+          item.append(details, actions);
+          paperList.append(item);
+        }
+      }
+      subjectSelect.replaceChildren();
+      if (data.subjects.length === 0) {
+        subjectSelect.append(new Option("Add a past paper first", ""));
+        subjectSelect.disabled = true;
+        predictButton.disabled = true;
+      } else {
+        for (const subject of data.subjects) subjectSelect.append(new Option(subject, subject));
+        subjectSelect.disabled = false;
+        predictButton.disabled = false;
+      }
+    }
+
+    uploadForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      uploadButton.disabled = true;
+      showStatus(uploadStatus, "Reading and saving the paper…");
+      try {
+        const response = await fetch("/api/papers", { method: "POST", body: new FormData(uploadForm) });
+        const data = await readResponse(response);
+        showStatus(uploadStatus, data.message);
+        await loadPapers();
+        subjectSelect.value = document.querySelector("#subject-input").value.trim();
+        document.querySelector("#paper-input").value = "";
+      } catch (error) {
+        showStatus(uploadStatus, error.message, true);
+      } finally {
+        uploadButton.disabled = false;
+      }
+    });
+
+    document.querySelector("#refresh-button").addEventListener("click", async () => {
+      try {
+        await loadPapers();
+      } catch (error) {
+        showStatus(libraryStatus, error.message, true);
+      }
+    });
+
+    document.querySelector("#preview-close").addEventListener("click", () => {
+      previewDialog.close();
+    });
+    previewDialog.addEventListener("close", () => {
+      previewFrame.removeAttribute("src");
+    });
+
+    predictButton.addEventListener("click", async () => {
+      results.replaceChildren();
+      predictButton.disabled = true;
+      showStatus(predictStatus, "Analyzing all questions locally; this may take several minutes…");
+      try {
+        const response = await fetch("/api/predict", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subject: subjectSelect.value
+          })
+        });
+        const data = await readResponse(response);
+        if (data.predictions.length === 0) {
+          showStatus(predictStatus, "No repeated questions found.");
+          results.append(element(
+            "div",
+            "empty",
+            data.set_count < 2
+              ? "Only one question set was recognized. If this PDF contains several sets, check that each set has a clear year or set heading and analyze again."
+              : "No questions with the same meaning or topic were identified across the recognized sets. Check that the OCR text was extracted correctly."
+          ));
+          return;
+        }
+        showStatus(
+          predictStatus,
+          `${data.predictions.length} repeated question group${data.predictions.length === 1 ? "" : "s"} found.`
+        );
+        data.predictions.forEach((prediction) => {
+          const card = element("div", "result");
+          const years = [...new Set(
+            prediction.support.map((item) => item.year || "Year not set")
+          )];
+          const yearList = years.join(", ");
+          const support = element("ul", "support-list");
+          prediction.support.forEach((item) => {
+            const occurrence = element("li");
+            occurrence.append(
+              element("div", "question", item.text),
+              element("div", "support-year", `Appeared in sets from: ${yearList}`)
+            );
+            support.append(occurrence);
+          });
+          card.append(support);
+          results.append(card);
+        });
+      } catch (error) {
+        showStatus(predictStatus, error.message, true);
+      } finally {
+        predictButton.disabled = subjectSelect.disabled;
+      }
+    });
+
+    loadPapers().catch((error) => showStatus(uploadStatus, error.message, true));
+  </script>
+</body>
+</html>
