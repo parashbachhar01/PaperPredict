@@ -35,7 +35,8 @@ def initialize_database(database_path: Path) -> None:
                 question_text TEXT NOT NULL,
                 set_label TEXT,
                 set_evidence TEXT,
-                question_number INTEGER
+                question_number INTEGER,
+                verified INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS paper_previews (
                 paper_id INTEGER PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
@@ -55,6 +56,10 @@ def initialize_database(database_path: Path) -> None:
             connection.execute("ALTER TABLE questions ADD COLUMN set_evidence TEXT")
         if "question_number" not in question_columns:
             connection.execute("ALTER TABLE questions ADD COLUMN question_number INTEGER")
+        if "verified" not in question_columns:
+            connection.execute(
+                "ALTER TABLE questions ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"
+            )
         paper_columns = {
             str(row["name"])
             for row in connection.execute("PRAGMA table_info(papers)").fetchall()
@@ -224,6 +229,167 @@ def get_questions_for_paper(database_path: Path, paper_id: int) -> list[str]:
             (paper_id,),
         ).fetchall()
     return [str(row["question_text"]) for row in rows]
+
+
+def get_question_records_for_paper(database_path: Path, paper_id: int) -> list[dict]:
+    with _connect(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT id, question_text AS text, set_label, set_evidence,
+                   question_number, verified
+            FROM questions
+            WHERE paper_id = ?
+            ORDER BY id
+            """,
+            (paper_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def add_question(
+    database_path: Path,
+    paper_id: int,
+    text: str,
+    set_label: str | None = None,
+) -> int | None:
+    with _connect(database_path) as connection:
+        paper = connection.execute(
+            "SELECT id FROM papers WHERE id = ?",
+            (paper_id,),
+        ).fetchone()
+        if paper is None:
+            return None
+        cursor = connection.execute(
+            """
+            INSERT INTO questions (paper_id, question_text, set_label)
+            VALUES (?, ?, ?)
+            """,
+            (paper_id, text, set_label),
+        )
+        return int(cursor.lastrowid)
+
+
+def update_question(
+    database_path: Path,
+    paper_id: int,
+    question_id: int,
+    text: str | None = None,
+    verified: bool | None = None,
+) -> bool:
+    updates = []
+    values: list[object] = []
+    if text is not None:
+        updates.append("question_text = ?")
+        values.append(text)
+    if verified is not None:
+        updates.append("verified = ?")
+        values.append(int(verified))
+    if not updates:
+        return False
+    values.extend((paper_id, question_id))
+    with _connect(database_path) as connection:
+        cursor = connection.execute(
+            f"UPDATE questions SET {', '.join(updates)} WHERE paper_id = ? AND id = ?",
+            values,
+        )
+    return cursor.rowcount > 0
+
+
+def delete_question(database_path: Path, paper_id: int, question_id: int) -> bool:
+    with _connect(database_path) as connection:
+        cursor = connection.execute(
+            "DELETE FROM questions WHERE paper_id = ? AND id = ?",
+            (paper_id, question_id),
+        )
+    return cursor.rowcount > 0
+
+
+def merge_questions(
+    database_path: Path,
+    paper_id: int,
+    question_ids: list[int],
+) -> int:
+    unique_ids = list(dict.fromkeys(question_ids))
+    if len(unique_ids) < 2:
+        raise ValueError("Select at least two questions to merge.")
+    placeholders = ",".join("?" for _ in unique_ids)
+    with _connect(database_path) as connection:
+        rows = connection.execute(
+            f"""
+            SELECT id, question_text, set_label, set_evidence,
+                   question_number, verified
+            FROM questions
+            WHERE paper_id = ? AND id IN ({placeholders})
+            ORDER BY id
+            """,
+            [paper_id, *unique_ids],
+        ).fetchall()
+        if len(rows) != len(unique_ids):
+            raise ValueError("One or more selected questions were not found.")
+        if len({row["set_label"] for row in rows}) > 1:
+            raise ValueError("Questions from different sets cannot be merged.")
+        first = rows[0]
+        merged_text = "\n".join(str(row["question_text"]) for row in rows)
+        verified = int(all(bool(row["verified"]) for row in rows))
+        connection.execute(
+            """
+            UPDATE questions
+            SET question_text = ?, verified = ?
+            WHERE paper_id = ? AND id = ?
+            """,
+            (merged_text, verified, paper_id, first["id"]),
+        )
+        connection.execute(
+            f"""
+            DELETE FROM questions
+            WHERE paper_id = ? AND id IN ({placeholders})
+              AND id != ?
+            """,
+            [paper_id, *unique_ids, first["id"]],
+        )
+        return int(first["id"])
+
+
+def split_question(
+    database_path: Path,
+    paper_id: int,
+    question_id: int,
+    parts: list[str],
+) -> list[int]:
+    cleaned_parts = [part.strip() for part in parts if part.strip()]
+    if len(cleaned_parts) < 2:
+        raise ValueError("Provide at least two non-empty question parts.")
+    with _connect(database_path) as connection:
+        row = connection.execute(
+            """
+            SELECT set_label, set_evidence, question_number
+            FROM questions
+            WHERE paper_id = ? AND id = ?
+            """,
+            (paper_id, question_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Question not found.")
+        connection.execute(
+            """
+            UPDATE questions
+            SET question_text = ?, verified = 0
+            WHERE paper_id = ? AND id = ?
+            """,
+            (cleaned_parts[0], paper_id, question_id),
+        )
+        new_ids = [question_id]
+        for part in cleaned_parts[1:]:
+            cursor = connection.execute(
+                """
+                INSERT INTO questions
+                    (paper_id, question_text, set_label, set_evidence, question_number)
+                VALUES (?, ?, ?, ?, NULL)
+                """,
+                (paper_id, part, row["set_label"], row["set_evidence"]),
+            )
+            new_ids.append(int(cursor.lastrowid))
+        return new_ids
 
 
 def list_papers(database_path: Path) -> list[dict]:

@@ -16,6 +16,7 @@ from backend.database import (
     delete_paper,
     get_paper_preview,
     get_document_texts_for_subject,
+    get_question_records_for_paper,
     get_questions_for_paper,
     get_questions_for_subject,
     initialize_database,
@@ -317,10 +318,11 @@ class DatabaseTests(unittest.TestCase):
             )
             self.assertEqual(
                 (
-                    get_questions_for_subject(database_path, "Biology")[0]["set_evidence"],
-                    get_questions_for_subject(database_path, "Biology")[0]["question_number"],
+                    get_question_records_for_paper(database_path, paper_id)[0]["set_evidence"],
+                    get_question_records_for_paper(database_path, paper_id)[0]["question_number"],
+                    get_question_records_for_paper(database_path, paper_id)[0]["verified"],
                 ),
-                ("2024\nQ1 Explain mitosis.", 8),
+                ("2024\nQ1 Explain mitosis.", 8, 0),
             )
 
 
@@ -688,6 +690,101 @@ class OllamaTests(unittest.TestCase):
 
 
 class ApiTests(unittest.TestCase):
+    def test_question_review_can_edit_verify_split_merge_add_and_delete(self):
+        import app as application
+
+        original_database_path = application.DATABASE_PATH
+        try:
+            with tempfile.TemporaryDirectory() as temporary_directory:
+                application.DATABASE_PATH = Path(temporary_directory) / "papers.db"
+                initialize_database(application.DATABASE_PATH)
+                paper_id = add_paper(
+                    application.DATABASE_PATH,
+                    "review.txt",
+                    "Biology",
+                    2024,
+                    ["Incorrect fragment", "Existing question", "Unrelated set question"],
+                    set_labels=["Set A", "Set A", "Set B"],
+                    question_numbers=[1, 2, 1],
+                )
+                client = application.app.test_client()
+                initial = client.get(f"/api/papers/{paper_id}/questions")
+                self.assertEqual(initial.status_code, 200)
+                self.assertEqual(len(initial.json["questions"]), 3)
+                self.assertFalse(initial.json["questions"][0]["verified"])
+                question_ids = [
+                    question["id"] for question in initial.json["questions"]
+                ]
+
+                edit_response = client.patch(
+                    f"/api/papers/{paper_id}/questions/{question_ids[0]}",
+                    json={"text": "Corrected first part", "verified": True},
+                )
+                self.assertEqual(edit_response.status_code, 200)
+                self.assertEqual(
+                    get_question_records_for_paper(
+                        application.DATABASE_PATH, paper_id
+                    )[0]["verified"],
+                    1,
+                )
+
+                split_response = client.post(
+                    f"/api/papers/{paper_id}/questions/{question_ids[0]}/split",
+                    json={"parts": ["Corrected first part", "Second part"]},
+                )
+                self.assertEqual(split_response.status_code, 200)
+                split_ids = split_response.json["question_ids"]
+                self.assertEqual(len(split_ids), 2)
+                self.assertEqual(
+                    get_question_records_for_paper(
+                        application.DATABASE_PATH, paper_id
+                    )[0]["verified"],
+                    0,
+                )
+
+                merge_response = client.post(
+                    f"/api/papers/{paper_id}/questions/merge",
+                    json={"question_ids": split_ids},
+                )
+                self.assertEqual(merge_response.status_code, 200)
+                merged = get_question_records_for_paper(
+                    application.DATABASE_PATH, paper_id
+                )
+                self.assertEqual(merged[0]["text"], "Corrected first part\nSecond part")
+                self.assertEqual(merged[0]["verified"], 0)
+
+                cross_set_response = client.post(
+                    f"/api/papers/{paper_id}/questions/merge",
+                    json={"question_ids": [question_ids[0], question_ids[2]]},
+                )
+                self.assertEqual(cross_set_response.status_code, 400)
+                self.assertIn("different sets", cross_set_response.json["error"])
+
+                add_response = client.post(
+                    f"/api/papers/{paper_id}/questions",
+                    json={"text": "New question", "set_label": "Set A"},
+                )
+                self.assertEqual(add_response.status_code, 201)
+                new_question_id = add_response.json["question_id"]
+                delete_response = client.delete(
+                    f"/api/papers/{paper_id}/questions/{new_question_id}"
+                )
+                self.assertEqual(delete_response.status_code, 200)
+                delete_existing_response = client.delete(
+                    f"/api/papers/{paper_id}/questions/{question_ids[2]}"
+                )
+                self.assertEqual(delete_existing_response.status_code, 200)
+                self.assertEqual(
+                    len(
+                        client.get(
+                            f"/api/papers/{paper_id}/questions"
+                        ).json["questions"]
+                    ),
+                    2,
+                )
+        finally:
+            application.DATABASE_PATH = original_database_path
+
     def test_prediction_cleans_ocr_noise_from_existing_questions(self):
         import app as application
 
