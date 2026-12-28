@@ -18,6 +18,7 @@ The ranking is intended as a revision aid. It does not provide a probability of 
 - Returns recurring question groups ordered by occurrence count, set coverage, and score.
 - Displays OCR-year verification status and the supporting occurrences.
 - Provides in-browser PDF previews for uploaded PDFs and generated text previews for DOCX/TXT files.
+- Lets users review, edit, add, split, merge, delete, and verify extracted questions from each paper.
 - Deletes the paper, saved questions, and preview from the local library.
 
 ## Technology
@@ -96,6 +97,7 @@ The Flask server is local-only and binds to `127.0.0.1`. It creates `storage/pap
 Uploaded papers appear in the local paper library with their subject, year, question count, and actions:
 
 - **View PDF** opens the saved preview.
+- **Review questions** opens an editor for correcting extracted text and managing individual questions. Split parts are separated with `|||`; merging is limited to questions from the same set.
 - **Delete** removes the paper and its saved questions and preview after confirmation.
 - **Refresh** reloads the library and subject list.
 
@@ -221,6 +223,7 @@ The database is created at `storage/papers.db`.
 - Set label
 - Heading evidence
 - Optional original question number
+- Reviewed/verified status
 
 `paper_previews`
 
@@ -229,7 +232,7 @@ The database is created at `storage/papers.db`.
 
 Deleting a paper cascades to its questions and preview through SQLite foreign keys.
 
-The database initializer also adds missing `set_label`, `set_evidence`, `question_number`, and `document_text` columns when opening an older database.
+The database initializer also adds missing `set_label`, `set_evidence`, `question_number`, `verified`, and `document_text` columns when opening an older database.
 
 ## HTTP API
 
@@ -238,6 +241,12 @@ The database initializer also adds missing `set_label`, `set_evidence`, `questio
 | `GET` | `/` | Serves the browser interface |
 | `GET` | `/api/papers` | Lists papers and available subjects |
 | `POST` | `/api/papers` | Uploads and imports a past paper |
+| `GET` | `/api/papers/<paper_id>/questions` | Lists questions for review |
+| `POST` | `/api/papers/<paper_id>/questions` | Adds a question |
+| `PATCH` | `/api/papers/<paper_id>/questions/<question_id>` | Edits question text and/or verified status |
+| `DELETE` | `/api/papers/<paper_id>/questions/<question_id>` | Deletes a question |
+| `POST` | `/api/papers/<paper_id>/questions/merge` | Merges selected questions from the same set |
+| `POST` | `/api/papers/<paper_id>/questions/<question_id>/split` | Replaces a question with multiple parts |
 | `GET` | `/api/papers/<paper_id>/preview` | Returns a stored or fallback PDF preview |
 | `DELETE` | `/api/papers/<paper_id>` | Deletes a paper and related records |
 | `POST` | `/api/predict` | Analyzes a subject and returns recurring groups |
@@ -291,6 +300,7 @@ The suite covers:
 - Year evidence verification
 - Ranking and coverage
 - Flask upload, preview, deletion, and prediction endpoints
+- Question review, editing, verification, merge, split, and deletion endpoints
 
 ## Troubleshooting
 

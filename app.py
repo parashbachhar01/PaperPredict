@@ -13,14 +13,20 @@ from backend.cleaner import (
 )
 from backend.database import (
     add_paper,
+    add_question,
     delete_paper,
+    delete_question,
     get_paper_preview,
+    get_question_records_for_paper,
     get_questions_for_paper,
     get_questions_for_subject,
     initialize_database,
     list_papers,
     list_subjects,
+    merge_questions,
     replace_paper_questions,
+    split_question,
+    update_question,
 )
 from backend.ollama import OLLAMA_MODEL, OllamaError, analyze_questions
 from backend.preview import PaperPreviewError, create_pdf_preview, render_text_preview
@@ -81,6 +87,104 @@ def paper_preview(paper_id: int):
         as_attachment=False,
         download_name=f"paper-{paper_id}.pdf",
     )
+
+
+def _paper_exists(paper_id: int) -> bool:
+    return any(paper["id"] == paper_id for paper in list_papers(DATABASE_PATH))
+
+
+@app.get("/api/papers/<int:paper_id>/questions")
+def paper_questions(paper_id: int):
+    if not _paper_exists(paper_id):
+        return jsonify(error="Paper not found."), 404
+    questions = get_question_records_for_paper(DATABASE_PATH, paper_id)
+    for question in questions:
+        question["verified"] = bool(question["verified"])
+    return jsonify(questions=questions)
+
+
+@app.post("/api/papers/<int:paper_id>/questions")
+def create_paper_question(paper_id: int):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Question details must be sent as an object."), 400
+    text = payload.get("text")
+    set_label = payload.get("set_label")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify(error="Enter question text."), 400
+    if set_label is not None and (
+        not isinstance(set_label, str) or len(set_label.strip()) > 100
+    ):
+        return jsonify(error="Set label must be up to 100 characters."), 400
+    question_id = add_question(
+        DATABASE_PATH,
+        paper_id,
+        text.strip(),
+        set_label.strip() or None if isinstance(set_label, str) else None,
+    )
+    if question_id is None:
+        return jsonify(error="Paper not found."), 404
+    return jsonify(message="Question added.", question_id=question_id), 201
+
+
+@app.patch("/api/papers/<int:paper_id>/questions/<int:question_id>")
+def edit_paper_question(paper_id: int, question_id: int):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Question updates must be sent as an object."), 400
+    text = payload.get("text")
+    verified = payload.get("verified")
+    if "text" in payload and (not isinstance(text, str) or not text.strip()):
+        return jsonify(error="Question text cannot be empty."), 400
+    if "verified" in payload and type(verified) is not bool:
+        return jsonify(error="Verified must be true or false."), 400
+    if "text" not in payload and "verified" not in payload:
+        return jsonify(error="Provide question text or verification status."), 400
+    if not update_question(
+        DATABASE_PATH,
+        paper_id,
+        question_id,
+        text.strip() if isinstance(text, str) else None,
+        verified,
+    ):
+        return jsonify(error="Question not found."), 404
+    return jsonify(message="Question updated.")
+
+
+@app.delete("/api/papers/<int:paper_id>/questions/<int:question_id>")
+def remove_paper_question(paper_id: int, question_id: int):
+    if not delete_question(DATABASE_PATH, paper_id, question_id):
+        return jsonify(error="Question not found."), 404
+    return jsonify(message="Question deleted.")
+
+
+@app.post("/api/papers/<int:paper_id>/questions/merge")
+def merge_paper_questions(paper_id: int):
+    payload = request.get_json(silent=True)
+    question_ids = payload.get("question_ids") if isinstance(payload, dict) else None
+    if (
+        not isinstance(question_ids, list)
+        or not all(type(question_id) is int for question_id in question_ids)
+    ):
+        return jsonify(error="Select question IDs to merge."), 400
+    try:
+        question_id = merge_questions(DATABASE_PATH, paper_id, question_ids)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(message="Questions merged.", question_id=question_id)
+
+
+@app.post("/api/papers/<int:paper_id>/questions/<int:question_id>/split")
+def split_paper_question(paper_id: int, question_id: int):
+    payload = request.get_json(silent=True)
+    parts = payload.get("parts") if isinstance(payload, dict) else None
+    if not isinstance(parts, list) or not all(isinstance(part, str) for part in parts):
+        return jsonify(error="Provide the resulting question parts."), 400
+    try:
+        question_ids = split_question(DATABASE_PATH, paper_id, question_id, parts)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(message="Question split.", question_ids=question_ids)
 
 
 def _reprocess_legacy_combined_papers(records: list[dict], subject: str) -> list[dict]:

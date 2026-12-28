@@ -88,6 +88,31 @@
     .preview-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; height: 42px; }
     .preview-heading h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .preview-frame { width: 100%; height: calc(100% - 50px); margin-top: 8px; border: 0; background: white; }
+    .review-dialog {
+      width: min(900px, 96vw); max-height: 90vh; padding: 18px;
+      color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+      overflow: auto;
+    }
+    .review-dialog::backdrop { background: rgb(0 0 0 / 72%); }
+    .review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 15px 0; }
+    .review-add { display: grid; gap: 8px; margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+    .review-add textarea, .question-edit {
+      width: 100%; min-height: 74px; padding: 10px 12px; border-radius: 9px;
+      color: var(--text); background: #0d1521; border: 1px solid var(--line); font: inherit; resize: vertical;
+    }
+    .review-add input {
+      width: 100%; min-height: 38px; padding: 8px 10px; border-radius: 9px;
+      color: var(--text); background: #0d1521; border: 1px solid var(--line); font: inherit;
+    }
+    .question-review-list { display: grid; gap: 10px; }
+    .question-review { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #0e1724; }
+    .question-review-top, .question-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+    .question-review-top { justify-content: space-between; margin-bottom: 8px; }
+    .question-review-meta { color: var(--muted); font-size: 12px; }
+    .verify-label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; }
+    .verify-label input, .merge-question { width: auto; min-height: auto; accent-color: var(--accent); }
+    .question-review-actions { margin-top: 8px; }
+    .question-review-actions button, .review-toolbar button, .review-add button { min-height: 36px; padding: 7px 10px; }
     .results { display: grid; gap: 12px; margin-top: 19px; }
     .result {
       padding: 16px; border: 1px solid var(--line); border-radius: 12px;
@@ -167,6 +192,25 @@
       </div>
       <iframe class="preview-frame" id="preview-frame" title="Uploaded paper PDF preview"></iframe>
     </dialog>
+    <dialog class="review-dialog" id="review-dialog" aria-labelledby="review-title">
+      <div class="preview-heading">
+        <h2 id="review-title">Review extracted questions</h2>
+        <button class="secondary" id="review-close" type="button">Close</button>
+      </div>
+      <p class="hint">Correct OCR or extraction errors, verify reviewed text, or select questions to merge. Split a question using <code>|||</code> as the separator.</p>
+      <div class="review-toolbar">
+        <button class="secondary" id="merge-questions" type="button" disabled>Merge selected</button>
+        <span class="question-review-meta" id="selected-count">0 selected</span>
+      </div>
+      <div class="review-add">
+        <strong>Add a question</strong>
+        <textarea id="new-question-text" placeholder="Question text"></textarea>
+        <input id="new-question-set" maxlength="100" placeholder="Set label (optional, e.g. 2024 or Set A)">
+        <button id="add-question" type="button">Add question</button>
+      </div>
+      <div class="status" id="review-status" role="status" aria-live="polite"></div>
+      <div class="question-review-list" id="question-review-list"></div>
+    </dialog>
   </main>
 
   <script>
@@ -182,11 +226,27 @@
     const previewDialog = document.querySelector("#preview-dialog");
     const previewTitle = document.querySelector("#preview-title");
     const previewFrame = document.querySelector("#preview-frame");
+    const reviewDialog = document.querySelector("#review-dialog");
+    const reviewTitle = document.querySelector("#review-title");
+    const questionReviewList = document.querySelector("#question-review-list");
+    const reviewStatus = document.querySelector("#review-status");
+    const mergeQuestionsButton = document.querySelector("#merge-questions");
+    const selectedCount = document.querySelector("#selected-count");
+    let activeReviewPaper = null;
 
     function showPaperPreview(paper) {
       previewTitle.textContent = paper.filename;
       previewFrame.src = `/api/papers/${paper.id}/preview`;
       previewDialog.showModal();
+    }
+
+    async function showPaperReview(paper) {
+      activeReviewPaper = paper;
+      reviewTitle.textContent = `Review questions · ${paper.filename}`;
+      questionReviewList.replaceChildren();
+      showStatus(reviewStatus, "Loading questions…");
+      reviewDialog.showModal();
+      await loadPaperQuestions();
     }
 
     function showStatus(element, message, isError = false) {
@@ -229,6 +289,11 @@
           const viewButton = element("button", "secondary", "View PDF");
           viewButton.type = "button";
           viewButton.addEventListener("click", () => showPaperPreview(paper));
+          const reviewButton = element("button", "secondary", "Review questions");
+          reviewButton.type = "button";
+          reviewButton.addEventListener("click", () => {
+            showPaperReview(paper).catch((error) => showStatus(reviewStatus, error.message, true));
+          });
           const deleteButton = element("button", "danger", "Delete");
           deleteButton.type = "button";
           deleteButton.setAttribute("aria-label", `Delete ${paper.filename}`);
@@ -251,11 +316,12 @@
             }
           });
           const actions = element("div", "paper-actions");
-          actions.append(viewButton, deleteButton);
+          actions.append(viewButton, reviewButton, deleteButton);
           item.append(details, actions);
           paperList.append(item);
         }
       }
+
       subjectSelect.replaceChildren();
       if (data.subjects.length === 0) {
         subjectSelect.append(new Option("Add a past paper first", ""));
@@ -268,6 +334,150 @@
       }
     }
 
+    async function loadPaperQuestions() {
+      if (!activeReviewPaper) return;
+      const response = await fetch(`/api/papers/${activeReviewPaper.id}/questions`);
+      const data = await readResponse(response);
+      questionReviewList.replaceChildren();
+      if (data.questions.length === 0) {
+        questionReviewList.append(element("div", "empty", "No questions in this paper yet."));
+      }
+      data.questions.forEach((question) => {
+        const card = element("article", "question-review");
+        const top = element("div", "question-review-top");
+        const selectLabel = element("label", "verify-label");
+        const mergeCheckbox = element("input", "merge-question");
+        mergeCheckbox.type = "checkbox";
+        mergeCheckbox.value = question.id;
+        mergeCheckbox.addEventListener("change", updateMergeSelection);
+        selectLabel.append(mergeCheckbox, document.createTextNode("Select to merge"));
+        const meta = [
+          question.question_number ? `Question ${question.question_number}` : "",
+          question.set_label || "Unlabeled set"
+        ].filter(Boolean).join(" · ");
+        top.append(selectLabel, element("span", "question-review-meta", meta));
+
+        const text = element("textarea", "question-edit");
+        text.value = question.text;
+        const verifyLabel = element("label", "verify-label");
+        const verified = element("input");
+        verified.type = "checkbox";
+        verified.checked = question.verified;
+        verifyLabel.append(verified, document.createTextNode("Verified (OCR checked)"));
+
+        const actions = element("div", "question-review-actions");
+        const saveButton = element("button", "secondary", "Save");
+        saveButton.type = "button";
+        saveButton.addEventListener("click", async () => {
+          saveButton.disabled = true;
+          try {
+            await questionRequest(`${question.id}`, "PATCH", {
+              text: text.value,
+              verified: verified.checked
+            });
+            showStatus(reviewStatus, "Question saved.");
+            await loadPaperQuestions();
+          } catch (error) {
+            showStatus(reviewStatus, error.message, true);
+          } finally {
+            saveButton.disabled = false;
+          }
+        });
+        const splitButton = element("button", "secondary", "Split");
+        splitButton.type = "button";
+        splitButton.addEventListener("click", async () => {
+          const input = window.prompt("Enter the resulting questions separated by |||:", text.value);
+          if (input === null) return;
+          splitButton.disabled = true;
+          try {
+            const parts = input.split("|||").map((part) => part.trim()).filter(Boolean);
+            await questionRequest(`${question.id}/split`, "POST", { parts });
+            showStatus(reviewStatus, "Question split. New parts need verification.");
+            await loadPaperQuestions();
+          } catch (error) {
+            showStatus(reviewStatus, error.message, true);
+          } finally {
+            splitButton.disabled = false;
+          }
+        });
+        const deleteButton = element("button", "danger", "Delete");
+        deleteButton.type = "button";
+        deleteButton.addEventListener("click", async () => {
+          if (!window.confirm("Delete this question? This cannot be undone.")) return;
+          deleteButton.disabled = true;
+          try {
+            await questionRequest(`${question.id}`, "DELETE");
+            showStatus(reviewStatus, "Question deleted.");
+            await loadPaperQuestions();
+            await loadPapers();
+          } catch (error) {
+            showStatus(reviewStatus, error.message, true);
+          } finally {
+            deleteButton.disabled = false;
+          }
+        });
+        actions.append(saveButton, splitButton, deleteButton, verifyLabel);
+        card.append(top, text, actions);
+        questionReviewList.append(card);
+      });
+      updateMergeSelection();
+      showStatus(reviewStatus, `${data.questions.length} question${data.questions.length === 1 ? "" : "s"} loaded.`);
+    }
+
+    async function questionRequest(path, method, body) {
+      const endpoint = `/api/papers/${activeReviewPaper.id}/questions`;
+      const response = await fetch(
+        path ? `${endpoint}/${path}` : endpoint,
+        {
+          method,
+          headers: body ? { "Content-Type": "application/json" } : {},
+          body: body ? JSON.stringify(body) : undefined
+        }
+      );
+      return readResponse(response);
+    }
+
+    function updateMergeSelection() {
+      const count = questionReviewList.querySelectorAll(".merge-question:checked").length;
+      mergeQuestionsButton.disabled = count < 2;
+      selectedCount.textContent = `${count} selected`;
+    }
+
+    document.querySelector("#add-question").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const textInput = document.querySelector("#new-question-text");
+      const setInput = document.querySelector("#new-question-set");
+      button.disabled = true;
+      try {
+        await questionRequest("", "POST", {
+          text: textInput.value,
+          set_label: setInput.value
+        });
+        textInput.value = "";
+        showStatus(reviewStatus, "Question added.");
+        await loadPaperQuestions();
+        await loadPapers();
+      } catch (error) {
+        showStatus(reviewStatus, error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    mergeQuestionsButton.addEventListener("click", async () => {
+      const questionIds = [...questionReviewList.querySelectorAll(".merge-question:checked")]
+        .map((checkbox) => Number(checkbox.value));
+      mergeQuestionsButton.disabled = true;
+      try {
+        await questionRequest("merge", "POST", { question_ids: questionIds });
+        showStatus(reviewStatus, "Questions merged. Check and save the combined text if needed.");
+        await loadPaperQuestions();
+        await loadPapers();
+      } catch (error) {
+        showStatus(reviewStatus, error.message, true);
+        updateMergeSelection();
+      }
+    });
     uploadForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       uploadButton.disabled = true;
@@ -296,6 +506,9 @@
 
     document.querySelector("#preview-close").addEventListener("click", () => {
       previewDialog.close();
+    });
+    document.querySelector("#review-close").addEventListener("click", () => {
+      reviewDialog.close();
     });
     previewDialog.addEventListener("close", () => {
       previewFrame.removeAttribute("src");
